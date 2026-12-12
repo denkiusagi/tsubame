@@ -1,0 +1,55 @@
+[overlay]
+addr = "127.0.0.1:8099"
+
+[twitch]
+# Set this to your Twitch developer app's Client ID.
+client_id = ""
+# Register this exact URL as its OAuth Redirect URL; use a Public client.
+redirect_uri = "http://localhost:17563"
+# Optional label for your own channel. OAuth identity is authoritative.
+channel = ""
+# Filled by tsubame after successful identity lookup.
+user_id = ""
+
+[youtube]
+# Configure a Desktop OAuth client in Google Cloud.
+client_id = ""
+client_secret = ""
+# Filled by tsubame after identity lookup; set manually if quota is already exhausted.
+channel_id = ""
+handle = ""
+
+[ui]
+scrollback = 2000
+self_name = "You"
+self_color = "#ffffff"
+
+[ui.terminal]
+# Blank rows between terminal messages.
+chat_gap_lines = 1
+platform_indicator = "both" # none, bar, name, or both
+stack_position = "bottom" # bottom: new messages at the bottom; top: new at the top
+show_username = true
+show_display_name = true
+show_time = true
+
+[ui.overlay]
+# OBS overlay font size in pixels; the terminal uses its own configured font.
+font_size = 19
+# OBS chat spacing in pixels.
+chat_gap = 5
+platform_indicator = "bar" # none, bar, name, or both
+platform_indicator_style = "rounded" # rounded or square rail ends
+show_username = true
+show_display_name = true
+show_platform_icon = true
+show_time = true
+background_opacity = 88
+corner_radius = 9 # pixels; 0 makes square corners
+rail_width = 3 # platform rail thickness in pixels
+background_mode = "fit"
+stack_position = "bottom" # bottom: new messages at the bottom; top: new at the top
+enter_animation = "slide-left" # none, fade, slide-left, or slide-right
+exit_animation = "fade"
+animation_duration = 180
+message_timeout = 0 # seconds before an OBS message is removed; 0 disables

@@ -1,0 +1,8 @@
+.references/
+/tsubame
+/dist/
+/coverage.out
+/config.toml
+/tokens.json
+*.test
+.DS_Store

@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>tsubame overlay</title>
+  <style>
+    :root { color-scheme: dark; font-family: "Inter", "Segoe UI", sans-serif; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
+    #chat { position: relative; display: flex; flex-direction: column; align-items: flex-start;
+      gap: calc(var(--chat-gap, 5) * 1px); padding: 8px;
+      font-size: var(--chat-font-size, 19px); }
+    .row { --platform: #b08cff; display: grid; grid-template-columns: var(--rail-width, 3px) auto; align-items: stretch;
+      width: fit-content; max-width: min(100%, 900px); color: #f3f2f8;
+      background: rgba(12, 13, 20, var(--chat-bg-alpha, .88));
+      border-radius: var(--row-radius, 9px); overflow: hidden; line-height: 1.4; font-weight: 650;
+      text-shadow: 0 1px 2px #000; }
+    #chat.mode-full-width .row { width: 100%; max-width: none; }
+    #chat.mode-full-screen { width: 100%; height: 100%;
+      background: rgba(12, 13, 20, var(--chat-bg-alpha, .88));
+      border-radius: var(--row-radius, 9px); }
+    #chat.mode-full-screen .row { background: transparent; }
+    #chat.stack-top { height: 100%; justify-content: flex-start; }
+    #chat.stack-bottom { height: 100%; justify-content: flex-end; }
+    .row.no-rail { grid-template-columns: auto; }
+    .row.no-rail .rail { display: none; }
+    .row.twitch { --platform: #a970ff; }
+    .row.youtube { --platform: #ff5959; }
+    .row.outgoing { --platform: var(--self-color, #ffffff); }
+    .rail { background: var(--platform); border-radius: var(--row-radius, 9px) 0 0 var(--row-radius, 9px); }
+    .row.rail-square { border-radius: 0 var(--row-radius, 9px) var(--row-radius, 9px) 0; }
+    .row.rail-square .rail { border-radius: 0; }
+    .content { padding: 4px 10px 5px; overflow-wrap: anywhere; }
+    .platform-icon { display: inline-flex; width: 1em; height: 1em; align-items: center;
+      justify-content: center; margin-right: 5px; vertical-align: -0.12em; }
+    .platform-icon.twitch { color: #a970ff; }
+    .platform-icon.youtube { color: #ff5959; }
+    .platform-icon svg { width: 100%; height: 100%; fill: currentColor; }
+    .platform-name { display: inline-block; min-width: 7ch; color: var(--platform); margin-right: 5px; }
+    .time { color: #a6a4b1; }
+    .name { color: var(--platform); }
+    .name.highlight { display: inline-block; padding: 0 5px; margin-right: 2px; color: #101018;
+      background: var(--platform); border-radius: 3px; text-shadow: none; }
+    @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes slide-in-left { from { opacity: 0; transform: translateX(-18px); } to { opacity: 1; transform: none; } }
+    @keyframes slide-in-right { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: none; } }
+    @keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
+    @keyframes slide-out-left { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(-18px); } }
+    @keyframes slide-out-right { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(18px); } }
+    .row.enter-fade { animation: fade-in var(--animation-duration, 180ms) ease-out both; }
+    .row.enter-slide-left { animation: slide-in-left var(--animation-duration, 180ms) ease-out both; }
+    .row.enter-slide-right { animation: slide-in-right var(--animation-duration, 180ms) ease-out both; }
+    .row.leaving.exit-fade { animation: fade-out var(--animation-duration, 180ms) ease-in both; }
+    .row.leaving.exit-slide-left { animation: slide-out-left var(--animation-duration, 180ms) ease-in both; }
+    .row.leaving.exit-slide-right { animation: slide-out-right var(--animation-duration, 180ms) ease-in both; }
+  </style>
+</head>
+<body>
+  <main id="chat" aria-live="polite"></main>
+  <script>
+    const chat = document.querySelector('#chat');
+    const entries = new Map();
+    const rows = new Map();
+    const source = new EventSource('/events');
+    let settings = {
+      font_size: 19,
+      chat_gap: 5,
+      platform_indicator: 'bar',
+      platform_indicator_style: 'rounded',
+      show_username: true,
+      show_display_name: true,
+      show_platform_icon: true,
+      show_time: true,
+      background_opacity: 88,
+      corner_radius: 9,
+      rail_width: 3,
+      background_mode: 'fit',
+      stack_position: 'bottom',
+      enter_animation: 'slide-left',
+      exit_animation: 'fade',
+      animation_duration: 180,
+      message_timeout: 0,
+      self_name: 'You',
+      self_color: '#ffffff'
+    };
+    let settingsJSON = JSON.stringify(settings);
+
+    function formatTime(message) {
+      if (!message.at) return '00:00';
+      const date = new Date(message.at);
+      if (Number.isNaN(date.getTime())) return '00:00';
+      return String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0');
+    }
+
+    function platformIcon(message) {
+      const platform = String(message.platform || '').split(':')[0];
+      const paths = {
+        twitch: 'M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z',
+        youtube: 'M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z'
+      };
+      if (!paths[platform]) return null;
+      const span = document.createElement('span');
+      span.className = `platform-icon ${platform}`;
+      span.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="${paths[platform]}"></path></svg>`;
+      return span;
+    }
+
+    function formatName(message) {
+      if (!settings.show_username && !settings.show_display_name) return '';
+      if (message.self || message.local_echo) return settings.self_name || 'You';
+      const displayName = message.display_name || message.username || '';
+      const username = message.username || displayName;
+      if (settings.show_display_name && settings.show_username) {
+        if (!displayName) return username;
+        if (!username || username === displayName) return displayName;
+        return displayName + '(' + username + ')';
+      }
+      return settings.show_display_name ? displayName : username;
+    }
+
+    function buildRow(message) {
+      const row = document.createElement('div');
+      const baseClass = String(message.platform || 'all').split(':')[0];
+      row.className = `row ${baseClass}`;
+      if (message.highlighted && !message.self && !message.local_echo) row.classList.add('highlight');
+      if (message.self || message.local_echo) {
+        row.classList.add('outgoing');
+        row.style.setProperty('--platform', settings.self_color || '#ffffff');
+      }
+      const indicatorMode = settings.platform_indicator || 'bar';
+      const showRail = indicatorMode === 'bar' || indicatorMode === 'both';
+      const showPlatformName = indicatorMode === 'name' || indicatorMode === 'both';
+      if (!showRail) row.classList.add('no-rail');
+      else if (settings.platform_indicator_style === 'square') row.classList.add('rail-square');
+      if (settings.enter_animation && settings.enter_animation !== 'none') {
+        row.classList.add(`enter-${settings.enter_animation}`);
+      }
+
+      const rail = document.createElement('span');
+      rail.className = 'rail';
+      const content = document.createElement('span');
+      content.className = 'content';
+      let wrotePrefix = false;
+
+      if (settings.show_platform_icon) {
+        const icon = platformIcon(message);
+        if (icon) {
+          content.append(icon);
+          wrotePrefix = true;
+        }
+      }
+      if (showPlatformName) {
+        if (wrotePrefix) content.append(' ');
+        const platformName = document.createElement('span');
+        platformName.className = 'platform-name';
+        platformName.textContent = baseClass === 'twitch' ? 'Twitch' : baseClass === 'youtube' ? 'YouTube' : 'All';
+        content.append(platformName);
+        wrotePrefix = true;
+      }
+      if (settings.show_time) {
+        if (wrotePrefix) content.append(' ');
+        const time = document.createElement('span');
+        time.className = 'time';
+        time.textContent = formatTime(message);
+        content.append(time);
+        wrotePrefix = true;
+      }
+      const nameText = formatName(message);
+      if (nameText) {
+        if (wrotePrefix) content.append(' ');
+        const name = document.createElement('span');
+        name.className = 'name';
+        if (message.highlighted && !message.self && !message.local_echo) name.classList.add('highlight');
+        name.textContent = nameText;
+        content.append(name, ': ');
+      }
+      content.append(message.text || '');
+      row.append(rail, content);
+      return row;
+    }
+
+    function animationMs() {
+      return Math.max(0, Math.min(1000, Number(settings.animation_duration) || 180));
+    }
+
+    function removeRow(key, animate) {
+      entries.delete(key);
+      const row = rows.get(key);
+      rows.delete(key);
+      if (!row) return;
+      const exit = settings.exit_animation || 'none';
+      if (!animate || exit === 'none') {
+        row.remove();
+        return;
+      }
+      row.classList.add('leaving', `exit-${exit}`);
+      setTimeout(() => row.remove(), animationMs() + 80);
+    }
+
+    function trimRows() {
+      while (entries.size > 200) {
+        removeRow(entries.keys().next().value, false);
+      }
+    }
+
+    function pruneOffscreen() {
+      const viewportHeight = window.innerHeight;
+      if (!viewportHeight) return;
+      const chatTop = chat.getBoundingClientRect().top;
+      for (const [key, row] of rows) {
+        const top = chatTop + row.offsetTop;
+        const bottom = top + row.offsetHeight;
+        if (bottom <= 0 || top >= viewportHeight) removeRow(key, false);
+      }
+    }
+
+    let pruneScheduled = false;
+    function schedulePrune() {
+      if (pruneScheduled) return;
+      pruneScheduled = true;
+      requestAnimationFrame(() => {
+        pruneScheduled = false;
+        pruneOffscreen();
+      });
+    }
+
+    function pruneExpired() {
+      const timeout = Number(settings.message_timeout) || 0;
+      if (timeout <= 0) return;
+      const cutoff = Date.now() - timeout * 1000;
+      for (const [key, message] of entries) {
+        const at = Date.parse(message.at || '');
+        if (!Number.isNaN(at) && at < cutoff) removeRow(key, true);
+      }
+    }
+
+    function upsert(message) {
+      const key = `${message.platform}:${message.local_id || message.id}`;
+      entries.set(key, message);
+      const row = buildRow(message);
+      const previous = rows.get(key);
+      if (previous) previous.replaceWith(row);
+      else if (settings.stack_position === 'top') chat.prepend(row);
+      else chat.append(row);
+      rows.set(key, row);
+      trimRows();
+      schedulePrune();
+    }
+
+    function rebuild() {
+      chat.replaceChildren();
+      rows.clear();
+      for (const [key, message] of entries) {
+        const row = buildRow(message);
+        rows.set(key, row);
+        if (settings.stack_position === 'top') chat.prepend(row);
+        else chat.append(row);
+      }
+      schedulePrune();
+    }
+
+    function applySettings(next) {
+      const encoded = JSON.stringify(next);
+      if (encoded === settingsJSON) return;
+      settings = next;
+      settingsJSON = encoded;
+      chat.style.setProperty('--chat-font-size', `${settings.font_size || 19}px`);
+      chat.style.setProperty('--chat-gap', `${settings.chat_gap ?? 5}`);
+      chat.style.setProperty('--animation-duration', `${settings.animation_duration || 180}ms`);
+      chat.style.setProperty('--self-color', settings.self_color || '#ffffff');
+      const opacity = Math.max(0, Math.min(100, Number(settings.background_opacity ?? 88))) / 100;
+      chat.style.setProperty('--chat-bg-alpha', String(opacity));
+      const radius = Math.max(0, Math.min(32, Number(settings.corner_radius ?? 9)));
+      chat.style.setProperty('--row-radius', `${radius}px`);
+      const railWidth = Math.max(1, Math.min(12, Number(settings.rail_width ?? 3)));
+      chat.style.setProperty('--rail-width', `${railWidth}px`);
+      chat.classList.remove('mode-fit', 'mode-full-width', 'mode-full-screen', 'stack-top', 'stack-bottom');
+      const mode = settings.background_mode || 'fit';
+      chat.classList.add(`mode-${mode}`);
+      chat.classList.add(`stack-${settings.stack_position || 'bottom'}`);
+      rebuild();
+    }
+
+    async function loadSettings() {
+      try {
+        const response = await fetch('/settings', { cache: 'no-store' });
+        if (response.ok) applySettings(await response.json());
+      } catch (_) {
+        // Keep the last known settings while the local server reconnects.
+      }
+    }
+
+    source.addEventListener('message', event => {
+      const message = JSON.parse(event.data);
+      upsert(message);
+    });
+
+    loadSettings();
+    setInterval(loadSettings, 1000);
+    setInterval(pruneExpired, 1000);
+  </script>
+</body>
+</html>
